@@ -1,3 +1,4 @@
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -48,13 +49,32 @@ def _board_mask(image):
     return cv2.dilate(board, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
 
 
-def _align_reference(reference, reference_mask, test, test_mask, detector, matcher):
+@lru_cache(maxsize=64)
+def _load_reference_features(reference_path, _modified_ns):
+    reference = load_image(reference_path)
+    reference_mask = _board_mask(reference)
+    if reference_mask is None:
+        return reference, None, None, None
+
     reference_gray = cv2.cvtColor(reference, cv2.COLOR_BGR2GRAY)
-    test_gray = cv2.cvtColor(test, cv2.COLOR_BGR2GRAY)
+    detector = cv2.SIFT_create(nfeatures=5000)
     reference_keypoints, reference_descriptors = detector.detectAndCompute(
         reference_gray, reference_mask
     )
-    test_keypoints, test_descriptors = detector.detectAndCompute(test_gray, test_mask)
+    return reference, reference_mask, reference_keypoints, reference_descriptors
+
+
+def _align_reference(
+    reference,
+    reference_mask,
+    reference_keypoints,
+    reference_descriptors,
+    test,
+    test_mask,
+    test_keypoints,
+    test_descriptors,
+    matcher,
+):
     if reference_descriptors is None or test_descriptors is None:
         return None
 
@@ -116,19 +136,31 @@ def detect_defects(ref_path, test_path, output_path=None, min_area=40):
 
     detector = cv2.SIFT_create(nfeatures=5000)
     matcher = cv2.BFMatcher(cv2.NORM_L2)
+    test_gray = cv2.cvtColor(test, cv2.COLOR_BGR2GRAY)
+    test_keypoints, test_descriptors = detector.detectAndCompute(
+        test_gray, test_board_mask
+    )
 
     best_match = None
     for reference_path in get_reference_paths(ref_path):
-        reference = load_image(reference_path)
-        reference_board_mask = _board_mask(reference)
+        modified_ns = reference_path.stat().st_mtime_ns
+        (
+            reference,
+            reference_board_mask,
+            reference_keypoints,
+            reference_descriptors,
+        ) = _load_reference_features(str(reference_path.resolve()), modified_ns)
         if reference_board_mask is None:
             continue
         match = _align_reference(
             reference,
             reference_board_mask,
+            reference_keypoints,
+            reference_descriptors,
             test,
             test_board_mask,
-            detector,
+            test_keypoints,
+            test_descriptors,
             matcher,
         )
         if match is not None and (
@@ -154,7 +186,6 @@ def detect_defects(ref_path, test_path, output_path=None, min_area=40):
         board_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     )
     reference_gray = cv2.cvtColor(aligned_reference, cv2.COLOR_BGR2GRAY)
-    test_gray = cv2.cvtColor(test, cv2.COLOR_BGR2GRAY)
     normalized_reference = _match_histogram(reference_gray, test_gray, board_mask)
     difference = cv2.absdiff(normalized_reference, test_gray)
     _, threshold = cv2.threshold(difference, 65, 255, cv2.THRESH_BINARY)
