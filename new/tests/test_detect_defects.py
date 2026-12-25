@@ -5,7 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from detect_defects import detect_defects, load_image
+from detect_defects import _load_reference_features, detect_defects, load_image
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +13,20 @@ REFERENCE_DIRECTORY = ROOT / "image" / "references"
 
 
 class DetectDefectsTests(unittest.TestCase):
+    def test_reference_features_are_cached(self):
+        reference_path = sorted(REFERENCE_DIRECTORY.glob("*.jpg"))[0]
+        _load_reference_features.cache_clear()
+        cache_key = (str(reference_path.resolve()), reference_path.stat().st_mtime_ns)
+
+        try:
+            first = _load_reference_features(*cache_key)
+            second = _load_reference_features(*cache_key)
+
+            self.assertIs(first, second)
+            self.assertEqual(_load_reference_features.cache_info().hits, 1)
+        finally:
+            _load_reference_features.cache_clear()
+
     def test_ignores_lighting_change_and_detects_added_mark(self):
         reference_path = sorted(REFERENCE_DIRECTORY.glob("*.jpg"))[0]
         reference = load_image(reference_path)
