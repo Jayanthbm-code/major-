@@ -1,0 +1,79 @@
+import argparse
+import os
+import time
+ 
+import cv2
+ 
+from capture_image import capture_with_picamera, capture_with_webcam
+from detect_defects import detect_defects
+from gpio_output import HardwareIO
+ 
+ 
+def capture_test_image(output_path, cam_index=0, force_webcam=False):
+    if not force_webcam:
+        try:
+            capture_with_picamera(output_path)
+            return
+        except Exception as e:
+            print(f"Pi Camera not available or failed ({e}); falling back to webcam.")
+    capture_with_webcam(output_path, cam_index=cam_index)
+ 
+ 
+def main():
+    parser = argparse.ArgumentParser(description="Run the full PCB inspection demo loop.")
+    parser.add_argument("--ref", required=True, help="Path to the reference (golden) PCB image")
+    parser.add_argument("--cam-index", type=int, default=0, help="Webcam index (default 0)")
+    parser.add_argument("--force-webcam", action="store_true", help="Force webcam instead of Pi Camera")
+    parser.add_argument("--min-area", type=int, default=40, help="Minimum blob area to count as a defect")
+    args = parser.parse_args()
+ 
+    if not os.path.exists(args.ref):
+        raise FileNotFoundError(
+            f"Reference image '{args.ref}' not found. "
+            "Capture one first with: python3 capture_image.py --output reference.jpg"
+        )
+ 
+    hw = HardwareIO()
+ 
+    try:
+        run_number = 1
+        while True:
+            hw.wait_for_trigger()
+ 
+            test_path = f"test_{run_number}.jpg"
+            result_path = f"result_{run_number}.jpg"
+ 
+            print(f"\n--- Run {run_number} ---")
+            print("Capturing test image...")
+            capture_test_image(test_path, cam_index=args.cam_index, force_webcam=args.force_webcam)
+ 
+            print("Running defect detection...")
+            defect_count, defect_pct, _ = detect_defects(
+                args.ref, test_path, output_path=result_path, min_area=args.min_area
+            )
+ 
+            passed = defect_count == 0
+            hw.show_result(passed)
+ 
+            # Show the annotated result in a window (skip if running headless over SSH
+            # without X forwarding -- comment this block out if it errors)
+            try:
+                img = cv2.imread(result_path)
+                cv2.imshow("PCB Inspection Result", img)
+                cv2.waitKey(3000)  # show for 3 seconds
+                cv2.destroyAllWindows()
+            except cv2.error:
+                print("(Display not available -- check result_*.jpg files instead.)")
+ 
+            run_number += 1
+            time.sleep(0.5)
+ 
+    except KeyboardInterrupt:
+        print("\nStopping.")
+    finally:
+        hw.cleanup()
+ 
+ 
+if __name__ == "__main__":
+    main()
+ 

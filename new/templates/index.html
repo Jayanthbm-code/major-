@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101b2d">
+    <meta name="description" content="Inspect an Arduino board against reference images and review marked differences.">
+    <title>BoardCheck — Arduino Inspector</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="BoardCheck home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none"><rect x="5" y="5" width="22" height="22" rx="5" stroke="currentColor" stroke-width="2"/><path d="M11 11h10v10H11zM1 11h4m-4 5h4m-4 5h4m22-10h4m-4 5h4m-4 5h4M11 1v4m5-4v4m5-4v4m-10 22v4m5-4v4m5-4v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </span>
+        <span>Board<span class="brand-accent">Check</span></span>
+      </a>
+      <div class="topbar-note"><span class="status-dot"></span> Arduino inspection workspace</div>
+    </header>
+
+    <main class="page-shell">
+      <section class="intro">
+        <p class="eyebrow">PCB QUALITY CHECK</p>
+        <h1>Inspect your board.</h1>
+        <p class="intro-copy">Capture an Arduino board and compare it with the supplied reference photos. Candidate differences are highlighted for review.</p>
+      </section>
+
+      <section class="workspace" aria-label="Board inspection">
+        <article class="panel capture-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="step-label">STEP 01</span>
+              <h2>Capture your board</h2>
+            </div>
+            <span class="live-indicator"><span></span> CAMERA</span>
+          </div>
+
+          <div class="camera-stage" id="cameraStage">
+            <video id="camera" playsinline muted aria-label="Live camera preview"></video>
+            <div class="camera-placeholder" id="cameraPlaceholder">
+              <span class="camera-icon" aria-hidden="true">
+                <svg viewBox="0 0 48 48" fill="none"><path d="M8 15a3 3 0 0 1 3-3h5l3-4h10l3 4h5a3 3 0 0 1 3 3v21a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3V15Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="24" cy="25" r="8" stroke="currentColor" stroke-width="2.2"/></svg>
+              </span>
+              <strong>Camera preview</strong>
+              <span>Start the camera or choose a photo</span>
+            </div>
+            <div class="placement-guide" aria-hidden="true">
+              <span>FIT BOARD INSIDE</span>
+            </div>
+            <div class="camera-hint"><span class="hint-dot"></span> Keep the full board in frame</div>
+          </div>
+
+          <div class="capture-actions">
+            <button class="button button-primary" id="startCamera" type="button">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h3l1.5-2h3L14 4h1a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.6"/></svg>
+              <span>Start camera</span>
+            </button>
+            <button class="button button-capture" id="captureImage" type="button" disabled>
+              <span class="capture-circle"></span>
+              <span>Capture &amp; inspect</span>
+            </button>
+            <span class="action-divider">or</span>
+            <label class="button button-secondary upload-button" for="imageUpload">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 13V3m0 0L6 7m4-4 4 4M4 12v4a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Upload photo</span>
+            </label>
+            <input id="imageUpload" type="file" accept="image/*" capture="environment">
+          </div>
+          <p class="capture-tip">For best results, use a clear, top-down view with even lighting.</p>
+        </article>
+
+        <aside class="panel reference-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="step-label">STEP 02</span>
+              <h2>Reference boards</h2>
+            </div>
+            <span class="reference-count" id="referenceCount">— photos</span>
+          </div>
+          <p class="reference-copy">Your capture is compared against all of these known-good views.</p>
+          <div class="reference-grid" id="referenceGrid" aria-live="polite">
+            <div class="reference-loading">Loading reference photos…</div>
+          </div>
+          <div class="reference-note">
+            <span class="note-icon" aria-hidden="true">i</span>
+            <p>Candidate differences can be caused by angle, glare, shadows, or objects covering the board. Review the marked image before deciding.</p>
+          </div>
+        </aside>
+      </section>
+
+      <section class="panel result-panel" id="resultPanel" hidden aria-live="polite">
+        <div class="result-heading">
+          <div>
+            <span class="step-label">INSPECTION RESULT</span>
+            <h2>Board analysis</h2>
+          </div>
+          <span class="result-badge" id="resultBadge"></span>
+        </div>
+        <div class="result-content">
+          <div class="result-image-wrap">
+            <img id="resultImage" alt="Captured board with candidate defect areas outlined">
+          </div>
+          <div class="result-summary">
+            <div class="metric">
+              <span class="metric-value" id="defectCount">—</span>
+              <span class="metric-label">Candidate areas</span>
+            </div>
+            <div class="metric">
+              <span class="metric-value" id="defectPercentage">—</span>
+              <span class="metric-label">Compared board area</span>
+            </div>
+            <p class="result-disclaimer">This is an image-difference estimate, not a definitive electrical or functional test.</p>
+            <button class="button button-secondary retake-button" id="retakeImage" type="button">Inspect another board</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="notice" id="notice" role="status" hidden></div>
+      <div class="busy-overlay" id="busyOverlay" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <strong>Comparing with references…</strong>
+        <span>This can take a few seconds.</span>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <span>BoardCheck <span id="footerYear"></span></span>
+      <span>Photos are analyzed for this inspection and are not saved by the app.</span>
+    </footer>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>
