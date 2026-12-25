@@ -35,10 +35,18 @@ def load_image(path):
         return cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
 
 
-def _board_mask(image):
+def _board_mask(
+    image, min_saturation=35, min_value=25, closing_kernel_size=15
+):
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    blue = cv2.inRange(hsv, np.array([85, 35, 25]), np.array([140, 255, 255]))
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+    blue = cv2.inRange(
+        hsv,
+        np.array([85, min_saturation, min_value]),
+        np.array([140, 255, 255]),
+    )
+    kernel = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (closing_kernel_size, closing_kernel_size)
+    )
     blue = cv2.morphologyEx(blue, cv2.MORPH_CLOSE, kernel)
     contours, _ = cv2.findContours(blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
@@ -47,6 +55,27 @@ def _board_mask(image):
     board = np.zeros(blue.shape, dtype=np.uint8)
     cv2.drawContours(board, [max(contours, key=cv2.contourArea)], -1, 255, cv2.FILLED)
     return cv2.dilate(board, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+
+
+def _capture_board_mask(image):
+    board_mask = _board_mask(image)
+    if board_mask is None:
+        return None, False
+
+    edges = (board_mask[0], board_mask[-1], board_mask[:, 0], board_mask[:, -1])
+    touches_background = any(
+        np.count_nonzero(edge) > edge.size * 0.1
+        for edge in edges
+    )
+    if not touches_background:
+        return board_mask, False
+
+    return (
+        _board_mask(
+            image, min_saturation=125, min_value=50, closing_kernel_size=11
+        ),
+        True,
+    )
 
 
 @lru_cache(maxsize=64)
@@ -114,8 +143,9 @@ def _align_reference(
         flags=cv2.INTER_NEAREST,
     )
     overlap = cv2.bitwise_and(board_mask, test_mask)
-    union = cv2.bitwise_or(board_mask, test_mask)
-    overlap_ratio = cv2.countNonZero(overlap) / max(1, cv2.countNonZero(union))
+    overlap_ratio = cv2.countNonZero(overlap) / max(
+        1, cv2.countNonZero(test_mask)
+    )
     return aligned, overlap, inlier_count, overlap_ratio
 
 
@@ -130,7 +160,7 @@ def _match_histogram(source, target, mask):
 
 def detect_defects(ref_path, test_path, output_path=None, min_area=40):
     test = load_image(test_path)
-    test_board_mask = _board_mask(test)
+    test_board_mask, background_reduced = _capture_board_mask(test)
     if test_board_mask is None:
         raise ValueError("Could not locate a blue PCB in the captured image.")
 
@@ -165,8 +195,7 @@ def detect_defects(ref_path, test_path, output_path=None, min_area=40):
         )
         if match is not None and (
             best_match is None
-            or match[3] + match[2] * 0.002
-            > best_match[3] + best_match[2] * 0.002
+            or (match[2], match[3]) > (best_match[2], best_match[3])
         ):
             best_match = match
 
@@ -186,9 +215,23 @@ def detect_defects(ref_path, test_path, output_path=None, min_area=40):
         board_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     )
     reference_gray = cv2.cvtColor(aligned_reference, cv2.COLOR_BGR2GRAY)
-    normalized_reference = _match_histogram(reference_gray, test_gray, board_mask)
-    difference = cv2.absdiff(normalized_reference, test_gray)
-    _, threshold = cv2.threshold(difference, 65, 255, cv2.THRESH_BINARY)
+    if background_reduced:
+        comparison_reference = cv2.GaussianBlur(reference_gray, (0, 0), 3.5)
+        comparison_test = cv2.GaussianBlur(test_gray, (0, 0), 3.5)
+        difference_threshold = 85
+        minimum_area = max(min_area, 60)
+    else:
+        comparison_reference = reference_gray
+        comparison_test = test_gray
+        difference_threshold = 65
+        minimum_area = min_area
+    normalized_reference = _match_histogram(
+        comparison_reference, comparison_test, board_mask
+    )
+    difference = cv2.absdiff(normalized_reference, comparison_test)
+    _, threshold = cv2.threshold(
+        difference, difference_threshold, 255, cv2.THRESH_BINARY
+    )
     threshold = cv2.bitwise_and(threshold, board_mask)
 
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
@@ -197,10 +240,16 @@ def detect_defects(ref_path, test_path, output_path=None, min_area=40):
     contours, _ = cv2.findContours(
         threshold, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
     )
-    defects = [contour for contour in contours if cv2.contourArea(contour) >= min_area]
+    defects = [
+        contour for contour in contours
+        if cv2.contourArea(contour) >= minimum_area
+    ]
 
     board_pixels = int(cv2.countNonZero(board_mask))
-    defect_pixels = int(cv2.countNonZero(threshold))
+    defect_mask = np.zeros_like(threshold)
+    if defects:
+        cv2.drawContours(defect_mask, defects, -1, 255, cv2.FILLED)
+    defect_pixels = int(cv2.countNonZero(defect_mask))
     defect_pct = (defect_pixels / board_pixels * 100) if board_pixels else 0.0
 
     annotated = test.copy()
