@@ -15,6 +15,7 @@ const busyOverlay = document.querySelector("#busyOverlay");
 const notice = document.querySelector("#notice");
 let cameraStream = null;
 let noticeTimeout = null;
+const MAX_ANALYSIS_DIMENSION = 960;
 
 document.querySelector("#footerYear").textContent = new Date().getFullYear();
 
@@ -100,21 +101,70 @@ async function loadReferences() {
   }
 }
 
+async function prepareImageForAnalysis(imageBlob) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(imageBlob);
+  } catch {
+    throw new Error("This image could not be opened. Try a JPG, PNG, WebP, or AVIF photo.");
+  }
+
+  try {
+    const longestSide = Math.max(bitmap.width, bitmap.height);
+    if (longestSide <= MAX_ANALYSIS_DIMENSION) {
+      return imageBlob;
+    }
+
+    const scale = MAX_ANALYSIS_DIMENSION / longestSide;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const context = canvas.getContext("2d");
+    if (!context) {
+      throw new Error("Could not prepare this image for analysis.");
+    }
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+    const resizedImage = await new Promise((resolve) => {
+      canvas.toBlob(resolve, "image/jpeg", 0.9);
+    });
+    if (!resizedImage) {
+      throw new Error("Could not prepare this image for analysis.");
+    }
+    return resizedImage;
+  } finally {
+    bitmap.close();
+  }
+}
+
 async function analyzeImage(imageBlob) {
   stopCamera();
   resultPanel.hidden = true;
   busyOverlay.hidden = false;
-  const form = new FormData();
-  form.append("image_file", imageBlob, "arduino-capture.jpg");
 
   try {
+    const preparedImage = await prepareImageForAnalysis(imageBlob);
+    const form = new FormData();
+    form.append("image_file", preparedImage, "arduino-capture.jpg");
     const response = await fetch("/api/analyze", {
       method: "POST",
       body: form,
     });
-    const data = await response.json();
+    const responseText = await response.text();
+    let data;
+    try {
+      data = JSON.parse(responseText);
+    } catch {
+      const detail = response.ok
+        ? "The analysis service returned an invalid response. Please retry."
+        : `The analysis service could not complete this upload (HTTP ${response.status}). Try a smaller photo or retry.`;
+      throw new Error(detail);
+    }
     if (!response.ok) {
       throw new Error(data.detail || "The image could not be analyzed.");
+    }
+    if (typeof data.result_image !== "string") {
+      throw new Error("The analysis service returned an incomplete result. Please retry.");
     }
 
     resultImage.src = `data:image/jpeg;base64,${data.result_image}`;
@@ -125,7 +175,10 @@ async function analyzeImage(imageBlob) {
     resultPanel.hidden = false;
     resultPanel.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
-    showNotice(error.message || "The image could not be analyzed. Please try again.");
+    const message = error instanceof TypeError
+      ? "The connection to the analysis service was interrupted. Try a smaller photo or retry."
+      : error.message || "The image could not be analyzed. Please try again.";
+    showNotice(message);
   } finally {
     busyOverlay.hidden = true;
   }
