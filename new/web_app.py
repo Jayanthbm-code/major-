@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from detect_defects import detect_defects, get_reference_paths
 
@@ -19,6 +19,39 @@ REFERENCE_DIRECTORY = ROOT / "image" / "references"
 STATIC_DIRECTORY = ROOT / "static"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000
+MAX_ANALYSIS_DIMENSION = 960
+SUPPORTED_IMAGE_FORMATS = {"AVIF", "BMP", "JPEG", "PNG", "WEBP"}
+
+
+def normalize_upload(contents: bytes) -> bytes:
+    try:
+        with Image.open(BytesIO(contents)) as uploaded_image:
+            if uploaded_image.format not in SUPPORTED_IMAGE_FORMATS:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Upload a JPEG, PNG, WebP, AVIF, or BMP image.",
+                )
+            if uploaded_image.width * uploaded_image.height > MAX_IMAGE_PIXELS:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Image dimensions are too large to analyze.",
+                )
+            uploaded_image.load()
+            oriented_image = ImageOps.exif_transpose(uploaded_image)
+            oriented_image.thumbnail(
+                (MAX_ANALYSIS_DIMENSION, MAX_ANALYSIS_DIMENSION),
+                Image.Resampling.LANCZOS,
+            )
+            normalized_image = BytesIO()
+            oriented_image.convert("RGB").save(
+                normalized_image, format="JPEG", quality=90
+            )
+            return normalized_image.getvalue()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+        raise HTTPException(
+            status_code=400,
+            detail="Upload a valid image file (JPEG, PNG, WebP, AVIF, or BMP).",
+        ) from error
 
 
 @asynccontextmanager
@@ -73,24 +106,12 @@ def analyze(
     if not contents:
         raise HTTPException(status_code=400, detail="The uploaded image is empty.")
 
-    try:
-        with Image.open(BytesIO(contents)) as uploaded_image:
-            if uploaded_image.width * uploaded_image.height > MAX_IMAGE_PIXELS:
-                raise HTTPException(
-                    status_code=413,
-                    detail="Image dimensions are too large to analyze.",
-                )
-            uploaded_image.verify()
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
-        raise HTTPException(
-            status_code=400,
-            detail="Upload a valid image file (JPEG, PNG, WebP, or AVIF).",
-        ) from error
+    normalized_capture = normalize_upload(contents)
 
     with tempfile.TemporaryDirectory() as temp_directory:
         capture_path = Path(temp_directory) / "capture.jpg"
         result_path = Path(temp_directory) / "result.jpg"
-        capture_path.write_bytes(contents)
+        capture_path.write_bytes(normalized_capture)
 
         try:
             defect_count, defect_percentage, _ = detect_defects(
