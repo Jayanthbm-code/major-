@@ -29,7 +29,8 @@ inspection.
 The website lets users capture a board with their device camera or upload a
 photo. The server compares each image only with the supplied photos in
 `image/references/`; candidate differences and an annotated image are shown in
-the browser. Uploaded captures and results are temporary and are not saved.
+the browser. Photos are resized for analysis, and uploaded captures and results
+are temporary and are not saved.
 
 Run it locally from this directory:
 
